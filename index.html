@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>מסלול פול סטאק</title>
+<link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+<meta name="theme-color" content="#070B1C">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <a href="#/" class="brand">
+    <img class="mark" src="assets/mark.svg" alt="">
+    <span>מסלול פול סטאק</span></a>
+  <nav class="nav">
+    <a href="#/" data-nav="home">בית</a>
+    <a href="#/map" data-nav="map">המסלול</a>
+    <a href="#/review" data-nav="review">חזרה</a>
+    <a href="#/exams" data-nav="exams">מבחנים</a>
+    <a href="#/profile" data-nav="profile">הפרופיל שלי</a>
+  </nav>
+</header>
+<main id="app" class="app"></main>
+
+<button id="chatFab" class="chat-fab" title="שאל את המורה">💬</button>
+<aside id="chat" class="chat hidden" aria-label="צ'אט עם המורה">
+  <div class="chat-head">
+    <div><b>המורה</b> <span id="chatCtx" class="muted small"></span></div>
+    <div class="row gap-s">
+      <span id="chatStatus" class="dot"></span>
+      <button class="icon-btn" id="chatClear" title="שיחה חדשה">🧹</button>
+      <button class="icon-btn" id="chatClose" title="סגור">✕</button>
+    </div>
+  </div>
+  <div id="chatLog" class="chat-log"></div>
+  <form id="chatForm" class="chat-form">
+    <textarea id="chatInput" rows="2" placeholder="שאל כל דבר על החומר..."></textarea>
+    <button class="btn primary" type="submit">שלח</button>
+  </form>
+</aside>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.9/purify.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/csharp.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/bash.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/dockerfile.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/yaml.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>
