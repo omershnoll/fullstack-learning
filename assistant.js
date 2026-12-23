@@ -60,17 +60,21 @@ async function kbLoad() {
 
 // the meaning model (~120MB, downloaded once and cached by the browser); word search works while it loads
 function kbLoadModel() {
-  if (KB.modelState !== 'idle') return;
+  if (KB.modelState !== 'idle') return KB.modelP;
   KB.modelState = 'loading'; kbStatus();
-  import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2')
+  KB.modelP = import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2')
     .then(async ({ pipeline, env }) => {
       env.allowLocalModels = false;
       KB.model = await pipeline('feature-extraction', KB_MODEL, { dtype: 'q8' });
       KB.modelState = 'ready';
+      return KB.model;
     })
-    .catch(e => { console.warn('assistant model', e); KB.modelState = 'failed'; })
+    .catch(e => { console.warn('assistant model', e); KB.modelState = 'failed'; return null; })
     .finally(kbStatus);
+  return KB.modelP;
 }
+// the model for re-indexing an edited lesson (a failed load may be retried)
+function kbModelReady() { if (KB.modelState === 'failed') KB.modelState = 'idle'; return KB.modelState === 'ready' ? Promise.resolve(KB.model) : kbLoadModel(); }
 function kbStatus() {
   const el = $('#kbState'); if (!el) return;
   el.textContent = { loading: 'טוען את מודל ההבנה (פעם אחת)...', ready: '', failed: 'מחפש לפי מילים בלבד' }[KB.modelState] || '';

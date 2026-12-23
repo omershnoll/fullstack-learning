@@ -51,7 +51,12 @@ function touchStreak() {
 }
 
 // ---------- data ----------
-let CURR = null, CURR_ALL = null, ONB = null, sb = null, ME = null;
+let CURR = null, CURR_ALL = null, ONB = null, sb = null, ME = null, OPEN_PARTS = null;
+// trainees see only the parts opened to their group; staff see everything (also called after an admin edits the structure)
+function setCurriculum(data) {
+  CURR_ALL = data;
+  CURR = { ...data, parts: data.parts.filter(p => ME.role !== 'trainee' || OPEN_PARTS.has(p.id)) };
+}
 const unitCache = {};
 const allUnits = () => CURR.parts.flatMap(p => p.units.map(u => ({ ...u, part: p.id })));
 const findUnit = id => allUnits().find(u => u.id === id);
@@ -193,10 +198,11 @@ const routes = [];
 const route = (re, fn) => routes.push([re, fn]);
 let leaveHook = null;
 async function router() {
+  if (typeof editorGuard === 'function' && !editorGuard()) return;   // unsaved edits in the content editor
   if (leaveHook) { try { leaveHook(); } catch (e) {} leaveHook = null; }
   const hash = location.hash.replace(/^#/, '') || '/';
   if (!ME?.approved) return;
-  if (!CURR.parts.length && !/^\/(profile|onboarding|admin|team)/.test(hash)) {
+  if (!CURR.parts.length && !/^\/(profile|onboarding|admin|team|edit)/.test(hash)) {
     setView(`<section class="card center" style="max-width:560px;margin:40px auto"><div class="big-emoji">🔒</div><h1>עוד לא נפתחו לך פרקים</h1>
       <p>${ME.group_id ? 'המנהל עוד לא פתח פרקים לקבוצה שלך.' : 'המנהל עוד לא צירף אותך לקבוצה.'} בינתיים אפשר לעשות את האבחון ולגלות איך אתה לומד הכי טוב.</p>
       <a class="btn accent" href="#/onboarding">לאבחון ←</a></section>`);
@@ -452,7 +458,7 @@ route(/^\/map(?:\?(\w+))?$/, async (focus) => {
   const vis = await visibleUnitIds();
   const has = Object.fromEntries(allUnits().map(u => [u.id, vis.has(u.id)]));
   const locked = CURR_ALL.parts.filter(p => !CURR.parts.some(x => x.id === p.id));
-  const app = setView(`<h1>המסלול המלא</h1>
+  const app = setView(`${ME.role === 'admin' ? '<a class="btn sm" href="#/edit" style="float:left">✏️ עריכת פרקים ושיעורים</a>' : ''}<h1>המסלול המלא</h1>
     <p class="muted">הנושאים בסדר שבו לומדים אותם. ✓ = עברת את מבחן היחידה (${PASS}%+). 🛠 = פרויקט.</p>
     ${CURR.parts.map(p => {
       const d = p.units.filter(u => unitStatus(u.id) === 'done').length;
@@ -484,7 +490,7 @@ route(/^\/unit\/(\w+)(?:\/(\w+))?$/, async (id, tab) => {
   const data = await loadUnit(id);
   currentUnit = meta;
   if (!data) {
-    setView(`<section class="card center"><div class="big-emoji">🛠️</div><h2>${esc(meta.title)}</h2><p class="muted">השיעור הזה עוד בהכנה. בינתיים אפשר לשאול עליו את המורה בצ'אט 💬</p><a class="btn" href="#/map">חזרה למסלול</a></section>`);
+    setView(`<section class="card center"><div class="big-emoji">🛠️</div><h2>${esc(meta.title)}</h2><p class="muted">השיעור הזה עוד בהכנה. בינתיים אפשר לשאול עליו את המורה בצ'אט 💬</p><a class="btn" href="#/map">חזרה למסלול</a>${ME.role === 'admin' ? ` <a class="btn primary" href="#/edit/${id}">✏️ למלא את השיעור</a>` : ''}</section>`);
     return;
   }
   const us = unitState(id); us.visited = true; touchStreak(); save();
@@ -496,7 +502,7 @@ route(/^\/unit\/(\w+)(?:\/(\w+))?$/, async (id, tab) => {
   const part = partOf(id);
   const doneTasks = Object.values(us.tasksDone).filter(Boolean).length;
   const app = setView(`
-    <div class="muted small"><a href="#/map?${part.id}">${part.icon} ${esc(part.title)}</a> · ${data.minutes || 40} דק׳</div>
+    <div class="row gap wrap"><div class="muted small" style="flex:1"><a href="#/map?${part.id}">${part.icon} ${esc(part.title)}</a> · ${data.minutes || 40} דק׳</div>${ME.role === 'admin' ? `<a class="btn sm" href="#/edit/${id}">✏️ עריכת השיעור</a>` : ''}</div>
     <h1>${meta.type === 'project' ? '🛠 ' : ''}${esc(data.title || meta.title)}</h1>
     <p><b>🎯 המטרה:</b> ${esc(data.goal || '')}</p>
     ${data.prereq?.length ? `<p class="small muted">בונה על: ${data.prereq.map(p => { const u = findUnit(p); return u ? `<a href="#/unit/${p}">${esc(u.title)}</a>` : p; }).join(' · ')}</p>` : ''}
@@ -746,6 +752,7 @@ route(/^\/quiz\/(\w+)$/, async (id) => {
   const data = await loadUnit(id); if (!data) return (location.hash = '#/unit/' + id);
   currentUnit = findUnit(id);
   const items = shuffle(data.quiz || []);
+  if (!items.length) { setView(`<section class="card center"><h2>אין עדיין שאלות במבחן של השיעור הזה</h2><a class="btn" href="#/unit/${id}">חזרה לשיעור</a></section>`); return; }
   runQuiz({
     title: 'מבחן: ' + data.title, subtitle: 'מבחן יחידה', items,
     onDone(score) {
@@ -959,7 +966,7 @@ const ROLE_LABEL = { admin: 'מנהל', instructor: 'מדריך', trainee: 'חנ
 function drawUserBar() {
   const nav = $('.nav'); if (!nav) return;
   $$('.nav [data-extra]').forEach(a => a.remove());
-  if (ME?.approved && ME.role === 'admin') nav.insertAdjacentHTML('beforeend', '<a href="#/admin" data-extra>ניהול</a>');
+  if (ME?.approved && ME.role === 'admin') nav.insertAdjacentHTML('beforeend', '<a href="#/admin" data-extra>ניהול</a><a href="#/edit" data-extra>עריכת תוכן</a>');
   if (ME?.approved && (ME.role === 'instructor' || ME.role === 'admin')) nav.insertAdjacentHTML('beforeend', '<a href="#/team" data-extra>החניכים</a>');
   $$('.nav a').forEach(a => a.classList.toggle('hidden', !ME?.approved && !a.dataset.extra));
   let ub = $('#userBar');
@@ -1053,9 +1060,8 @@ async function enter(user) {
     ME.group_id ? sb.from('group_parts').select('part_id').eq('group_id', ME.group_id) : Promise.resolve({ data: [] }),
   ]);
   if (ce || !c) { setView('<section class="card">לא הצלחתי לטעון את המסלול מהשרת. רענן את הדף.</section>'); return; }
-  CURR_ALL = c.data;
-  const open = new Set(ME.role === 'trainee' ? (gp || []).map(x => x.part_id) : CURR_ALL.parts.map(p => p.id));
-  CURR = { ...CURR_ALL, parts: CURR_ALL.parts.filter(p => open.has(p.id)) };
+  OPEN_PARTS = new Set((gp || []).map(x => x.part_id));
+  setCurriculum(c.data);
   await pullProgress();
   applyTheme();
   $('#chatFab').classList.remove('hidden');

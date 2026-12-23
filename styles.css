@@ -296,3 +296,29 @@ input[type=checkbox] { accent-color: var(--green); width: 17px; height: 17px; }
 .tts-bar { align-items: center; flex-wrap: wrap; margin: 0 0 14px; padding: 8px 10px; border-radius: 14px; background: var(--surface-2, rgba(255,255,255,.04)); border: 1px solid var(--line, rgba(255,255,255,.08)); }
 .tts-bar select { width: auto; padding: 4px 8px; margin-inline-start: 4px; }
 .tts-bar .hidden { display: none; }
+
+/* ---------- content editor (admins) ---------- */
+.ed-top { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 10px 0 12px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
+.ed-fields { display: grid; gap: 12px; }
+.ed-field { display: grid; gap: 5px; }
+.ed-label { font-weight: 700; font-size: .92rem; }
+.ed-md, .ed-json { font-family: "JetBrains Mono", Consolas, monospace; font-size: .88rem; line-height: 1.55; }
+.ed-preview { border: 1px dashed var(--line-2); border-radius: 12px; padding: 10px 14px; margin-top: 8px; }
+.ed-sec > summary { cursor: pointer; list-style: none; }
+.ed-sec > summary::-webkit-details-marker { display: none; }
+.ed-sec > summary::before { content: "◂ "; color: var(--muted); }
+.ed-sec[open] > summary::before { content: "▾ "; }
+.ed-list { display: grid; gap: 8px; }
+.ed-item { border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2); }
+.ed-item > summary { display: flex; gap: 6px; align-items: center; padding: 8px 10px; cursor: pointer; list-style: none; }
+.ed-item > summary::-webkit-details-marker { display: none; }
+.ed-item-body { padding: 4px 12px 14px; }
+.ed-num { min-width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: var(--surface); font-weight: 700; font-size: .85rem; }
+.ed-sum { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-units { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 6px; }
+.ed-unit { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ed-unit > input[type=text] { flex: 1; min-width: 200px; padding: 8px 11px; }
+.ed-unit label { white-space: nowrap; }
+.ed-icon { width: 58px !important; text-align: center; font-size: 1.2rem; padding: 6px !important; }
+.ed-hrow { padding: 6px 0; border-top: 1px solid var(--line); }
+@media (max-width: 640px) { .ed-top { position: static; } .ed-unit > input[type=text] { min-width: 100%; } }
