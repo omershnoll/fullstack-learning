@@ -291,3 +291,8 @@ table.data td { padding: 10px; border-bottom: 1px solid var(--line); vertical-al
 input[type=checkbox] { accent-color: var(--green); width: 17px; height: 17px; }
 #userBar { margin-inline-start: 8px; }
 @media (max-width: 760px) { #userBar { width: 100%; justify-content: flex-end; order: -1; } }
+
+/* read-aloud bar on top of each learning mode */
+.tts-bar { align-items: center; flex-wrap: wrap; margin: 0 0 14px; padding: 8px 10px; border-radius: 14px; background: var(--surface-2, rgba(255,255,255,.04)); border: 1px solid var(--line, rgba(255,255,255,.08)); }
+.tts-bar select { width: auto; padding: 4px 8px; margin-inline-start: 4px; }
+.tts-bar .hidden { display: none; }

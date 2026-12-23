@@ -552,6 +552,7 @@ function renderMode(data, mode) {
   else if (mode === 'interactive') { el.innerHTML = data.interactive.map((it, i) => `<div class="card" data-ii="${i}" style="box-shadow:none"></div>`).join(''); $$('[data-ii]', el).forEach(c => renderInteractive(c, data.interactive[+c.dataset.ii], data.id + '#' + c.dataset.ii)); }
   else el.innerHTML = `<div class="md">${md(x[mode])}</div>`;
   highlight(el);
+  ttsAttach(el);
 }
 function stepsHTML(steps) {
   return `<div class="steps">${steps.map((s, i) => `<div class="step"><div class="bubble">${esc(s.icon || (i + 1))}</div><div><h4>${i + 1}. ${esc(s.title)}</h4><div class="md">${md(s.text)}</div></div></div>`).join('')}</div>`;
@@ -898,20 +899,37 @@ function updateChatContext() {
   const c = $('#chatCtx'); if (!c) return;
   c.textContent = currentUnit && location.hash.includes(currentUnit.id) ? `· ${currentUnit.title}` : '';
 }
+// Claude (through the bridge on Omer's PC) only for the admin when the bridge runs; everyone else gets the lesson assistant
+const useClaude = () => ME?.role === 'admin' && bridgeOnline;
 function drawChat() {
   const log = $('#chatLog');
-  if (!state.chat.length) log.innerHTML = `<div class="msg sys">שאל אותי כל שאלה על החומר. אני רואה באיזו יחידה אתה נמצא ומכיר את כל חומר הקורס.</div>`;
-  else log.innerHTML = state.chat.map(m => `<div class="msg ${m.role === 'user' ? 'me' : 'bot'}">${m.role === 'user' ? esc(m.content).replace(/\n/g, '<br>') : `<div class="md">${md(m.content)}</div>`}</div>`).join('');
-  if (!bridgeOnline) log.insertAdjacentHTML('beforeend', `<div class="msg sys">${bridgeOfflineHTML()}</div>`);
+  const intro = useClaude()
+    ? 'שאל אותי כל שאלה על החומר. אני רואה באיזו יחידה אתה נמצא ומכיר את כל חומר הקורס.'
+    : 'שאל אותי כל שאלה על החומר, ואמצא לך את התשובה מתוך השיעורים שפתוחים לך. <span id="kbState" class="muted"></span>';
+  if (!state.chat.length) log.innerHTML = `<div class="msg sys">${intro}</div>`;
+  else log.innerHTML = state.chat.map(m => `<div class="msg ${m.role === 'user' ? 'me' : 'bot'}">${m.role === 'user' ? esc(m.content).replace(/\n/g, '<br>') : `<div class="md">${md(m.content)}</div>`}</div>`).join('') +
+    (useClaude() ? '' : `<div class="msg sys small"><span id="kbState" class="muted"></span></div>`);
+  kbStatus();
   highlight(log); log.scrollTop = log.scrollHeight;
 }
 async function openChat(prefill) {
-  $('#chat').classList.remove('hidden'); await checkBridge(); drawChat();
+  $('#chat').classList.remove('hidden'); if (ME?.role === 'admin') await checkBridge();
+  const d = $('#chatStatus');
+  if (!useClaude()) { d.className = 'dot on'; d.title = 'עונה מתוך השיעורים'; kbLoadModel(); kbLoad().catch(() => {}); }
+  drawChat();
   if (prefill) { $('#chatInput').value = prefill; $('#chatInput').focus(); }
 }
 async function sendChat(text) {
   if (chatBusy || !text.trim()) return;
-  if (!(await checkBridge())) { drawChat(); return; }
+  if (ME?.role === 'admin') await checkBridge();
+  if (!useClaude()) {
+    chatBusy = true;
+    state.chat.push({ role: 'user', content: text }); save(); drawChat();
+    $('#chatLog').insertAdjacentHTML('beforeend', '<div class="msg bot typing" id="typing">מחפש בחומר</div>'); $('#chatLog').scrollTop = 1e9;
+    state.chat.push({ role: 'assistant', content: await assistantAnswer(text) });
+    chatBusy = false; save(); drawChat();
+    return;
+  }
   chatBusy = true;
   state.chat.push({ role: 'user', content: text }); save(); drawChat();
   $('#chatLog').insertAdjacentHTML('beforeend', '<div class="msg bot typing" id="typing">חושב</div>'); $('#chatLog').scrollTop = 1e9;
