@@ -52,10 +52,57 @@ function touchStreak() {
 
 // ---------- data ----------
 let CURR = null, CURR_ALL = null, ONB = null, sb = null, ME = null, OPEN_PARTS = null;
-// trainees see only the parts opened to their group; staff see everything (also called after an admin edits the structure)
-function setCurriculum(data) {
+// several courses: each is a row of the curriculum table ({id, data:{title, icon, parts}}); CURR is the one being studied now
+let COURSES = [], COURSE_ID = 1;
+// trainees see only the parts opened to their group; staff see everything
+const partsOpen = data => data.parts.filter(p => ME.role !== 'trainee' || OPEN_PARTS.has(p.id));
+const myCourses = () => COURSES.filter(c => c.id === COURSE_ID || ME.role !== 'trainee' || partsOpen(c.data).length);
+// also called after an admin edits the structure
+function setCurriculum(data, id = COURSE_ID) {
+  const c = COURSES.find(x => x.id === id); if (c) c.data = data; else COURSES.push({ id, data });
+  if (id !== COURSE_ID) return;
   CURR_ALL = data;
-  CURR = { ...data, parts: data.parts.filter(p => ME.role !== 'trainee' || OPEN_PARTS.has(p.id)) };
+  CURR = { ...data, parts: partsOpen(data) };
+}
+function useCourse(id) {
+  if (!COURSES.some(c => c.id === id)) id = COURSES[0]?.id ?? 1;
+  COURSE_ID = id;
+  try { localStorage.setItem('fs-course:' + ME.id, String(id)); } catch (e) {}
+  setCurriculum(COURSES.find(c => c.id === id).data);
+  drawCourseBar();
+}
+const courseOfUnit = uid => COURSES.find(c => c.data.parts.some(p => p.units.some(u => u.id === uid)));
+// a link to a lesson of another course switches to that course (if this user may see it)
+function ensureCourseOf(uid) {
+  if (findUnit(uid)) return true;
+  const c = courseOfUnit(uid);
+  if (!c || !partsOpen(c.data).some(p => p.units.some(u => u.id === uid))) return false;
+  useCourse(c.id); return true;
+}
+const finalKey = () => COURSE_ID === 1 ? 'ALL' : 'ALL' + COURSE_ID;
+function drawCourseBar() {
+  const name = $('.brand span'); if (name && CURR_ALL) name.textContent = CURR_ALL.title || 'הקורס';
+  document.title = CURR_ALL?.title || document.title;
+  $('#courseSel')?.remove();
+  const list = ME?.approved ? myCourses() : [];
+  if (list.length < 2) return;
+  $('.brand').insertAdjacentHTML('afterend', `<select id="courseSel" class="course-sel" title="מעבר לקורס אחר">${list.map(c => `<option value="${c.id}" ${c.id === COURSE_ID ? 'selected' : ''}>${esc(c.data.icon || '📘')} ${esc(c.data.title)}</option>`).join('')}</select>`);
+  $('#courseSel').onchange = e => {
+    if (typeof editorGuard === 'function' && !editorGuard()) { e.target.value = COURSE_ID; return; }
+    useCourse(+e.target.value);
+    if (location.hash === '#/' || location.hash === '') router(); else location.hash = '#/';
+  };
+}
+// every finished quiz/exam is kept on the server forever (table exam_attempts); commanders see the full history
+async function logAttempt(a) {
+  const row = { course_id: COURSE_ID, ...a };
+  const { error } = await sb.from('exam_attempts').insert(row);
+  if (error) { console.warn('attempt not saved yet', error.message); (state.pendingAttempts ||= []).push(row); save(); }
+}
+async function flushAttempts() {
+  const rows = state.pendingAttempts || []; if (!rows.length) return;
+  const { error } = await sb.from('exam_attempts').insert(rows);
+  if (!error) { state.pendingAttempts = []; save(); }
 }
 const unitCache = {};
 const allUnits = () => CURR.parts.flatMap(p => p.units.map(u => ({ ...u, part: p.id })));
@@ -184,7 +231,7 @@ const bestMode = () => state.profile ? rankedModes()[0] : 'read';
 function unitStatus(id) {
   const u = state.units[id];
   if (!u) return 'new';
-  if (u.quiz && u.quiz.best >= PASS) return 'done';
+  if ((u.quiz && u.quiz.best >= PASS) || u.completed) return 'done';
   return u.visited ? 'started' : 'new';
 }
 function nextUnit() { return allUnits().find(u => unitStatus(u.id) !== 'done'); }
@@ -276,6 +323,11 @@ function footHTML() {
 }
 route(/^\/$/, () => {
   const all = allUnits();
+  if (!all.length) {
+    setView(`<section class="card center" style="max-width:560px;margin:40px auto"><div class="big-emoji">${CURR.icon || '📘'}</div><h1>${esc(CURR.title)}</h1>
+      <p class="muted">הקורס הזה עוד בבנייה. השיעורים יופיעו כאן ברגע שיתווספו.</p>${ME.role === 'admin' ? '<a class="btn primary" href="#/edit">✏️ לבנות את הקורס</a>' : ''}</section>`);
+    return;
+  }
   const nProj = all.filter(u => u.type === 'project').length;
   const statsHTML = `<section class="card stats">
       <div><div class="stat">${CURR.parts.length}</div><div class="muted">פרקים</div></div>
@@ -283,7 +335,7 @@ route(/^\/$/, () => {
       <div><div class="stat">${nProj}</div><div class="muted">פרויקטים</div></div>
       <div><div class="stat">6</div><div class="muted">דרכים להסביר כל נושא</div></div>
     </section>`;
-  if (!state.profile) {
+  if (!state.profile && COURSE_ID === 1) {
     const app = setView(`
       <div class="hero-wrap">
         <div>
@@ -308,9 +360,9 @@ route(/^\/$/, () => {
   const app = setView(`
     <div class="hero-wrap">
       <div>
-        <div class="eyebrow">● ${nx ? `פרק ${nxPart.id}: ${esc(nxPart.title)}` : 'המסלול הושלם'}</div>
-        <h1>${nx ? esc(nx.title) : 'סיימת את כל המסלול! 🎉'}</h1>
-        <p class="lead">${nx ? (unitStatus(nx.id) === 'started' ? 'התחלת את השיעור הזה. ממשיכים מאיפה שעצרת.' : 'זה השיעור הבא שלך במסלול.') + ` הוא ייפתח ב${MODES[bm].label} ${MODES[bm].icon}, הדרך שהכי עובדת לך.` : 'עכשיו זה הזמן למבחן המסכם.'}</p>
+        <div class="eyebrow">● ${COURSES.length > 1 ? esc(CURR.title) + ' · ' : ''}${nx ? `פרק ${nxPart.id}: ${esc(nxPart.title)}` : 'הקורס הושלם'}</div>
+        <h1>${nx ? esc(nx.title) : 'סיימת את כל הקורס! 🎉'}</h1>
+        <p class="lead">${nx ? (unitStatus(nx.id) === 'started' ? 'התחלת את השיעור הזה. ממשיכים מאיפה שעצרת.' : 'זה השיעור הבא שלך במסלול.') + ` הוא ייפתח ב${MODES[bm].label} ${MODES[bm].icon}${state.profile ? ', הדרך שהכי עובדת לך' : ''}.` : 'עכשיו זה הזמן למבחן המסכם.'}</p>
         <div class="hero-cta">
           ${nx ? `<a class="btn accent lg" href="#/unit/${nx.id}">${unitStatus(nx.id) === 'started' ? 'להמשיך' : 'להתחיל'} את השיעור ←</a>` : '<a class="btn accent lg" href="#/exam/ALL">למבחן המסכם ←</a>'}
           <a class="btn ghost lg" href="#/review">🃏 חזרה יומית${dueCards ? ` (${dueCards})` : ''}</a>
@@ -458,8 +510,8 @@ route(/^\/map(?:\?(\w+))?$/, async (focus) => {
   const vis = await visibleUnitIds();
   const has = Object.fromEntries(allUnits().map(u => [u.id, vis.has(u.id)]));
   const locked = CURR_ALL.parts.filter(p => !CURR.parts.some(x => x.id === p.id));
-  const app = setView(`${ME.role === 'admin' ? '<a class="btn sm" href="#/edit" style="float:left">✏️ עריכת פרקים ושיעורים</a>' : ''}<h1>המסלול המלא</h1>
-    <p class="muted">הנושאים בסדר שבו לומדים אותם. ✓ = עברת את מבחן היחידה (${PASS}%+). 🛠 = פרויקט.</p>
+  const app = setView(`${ME.role === 'admin' ? '<a class="btn sm" href="#/edit" style="float:left">✏️ עריכת פרקים ושיעורים</a>' : ''}<h1>${COURSES.length > 1 ? esc(CURR.title) : 'המסלול המלא'}</h1>
+    <p class="muted">הנושאים בסדר שבו לומדים אותם. ✓ = סיימת את השיעור (או עברת את מבחן היחידה ב-${PASS}%+). 🛠 = פרויקט. בסוף כל פרק יש מבחן פרק.</p>
     ${CURR.parts.map(p => {
       const d = p.units.filter(u => unitStatus(u.id) === 'done').length;
       return `<section class="card part" id="part-${p.id}">
@@ -470,7 +522,7 @@ route(/^\/map(?:\?(\w+))?$/, async (focus) => {
         <ol class="unit-list">${p.units.map((u, i) => {
           const st = unitStatus(u.id);
           return `<li><a class="unit-item ${st} ${nx && nx.id === u.id ? 'next' : ''} ${has[u.id] ? '' : 'missing'}" href="#/unit/${u.id}">
-            <span class="unit-num">${st === 'done' ? '✓' : u.type === 'project' ? '🛠' : u.id.slice(1).replace(/^0/, '')}</span>
+            <span class="unit-num">${st === 'done' ? '✓' : u.type === 'project' ? '🛠' : /^u\d+$/.test(u.id) ? u.id.slice(1).replace(/^0/, '') : i + 1}</span>
             <span style="flex:1">${esc(u.title)}</span>
             ${has[u.id] ? (state.units[u.id]?.quiz ? `<span class="pill ${state.units[u.id].quiz.best >= PASS ? 'good' : 'warn'}">${state.units[u.id].quiz.best}%</span>` : '') : '<span class="pill">בהכנה</span>'}
             ${nx && nx.id === u.id ? '<span class="pill blue">הבא בתור</span>' : ''}
@@ -486,14 +538,15 @@ route(/^\/map(?:\?(\w+))?$/, async (focus) => {
 // ---------- UNIT ----------
 let currentUnit = null, currentMode = null;
 route(/^\/unit\/(\w+)(?:\/(\w+))?$/, async (id, tab) => {
-  const meta = findUnit(id); if (!meta) return (location.hash = '#/map');
+  if (!ensureCourseOf(id)) return (location.hash = '#/map');
+  const meta = findUnit(id);
   const data = await loadUnit(id);
   currentUnit = meta;
   if (!data) {
     setView(`<section class="card center"><div class="big-emoji">🛠️</div><h2>${esc(meta.title)}</h2><p class="muted">השיעור הזה עוד בהכנה. בינתיים אפשר לשאול עליו את המורה בצ'אט 💬</p><a class="btn" href="#/map">חזרה למסלול</a>${ME.role === 'admin' ? ` <a class="btn primary" href="#/edit/${id}">✏️ למלא את השיעור</a>` : ''}</section>`);
     return;
   }
-  const us = unitState(id); us.visited = true; touchStreak(); save();
+  const us = unitState(id); us.visited = true; us.firstAt ||= Date.now(); us.lastAt = Date.now(); touchStreak(); save();
   const order = rankedModes().filter(m => hasMode(data, m));
   const mode = tab && MODES[tab] ? tab : order[0] || 'read';
   currentMode = mode;
@@ -518,11 +571,15 @@ route(/^\/unit\/(\w+)(?:\/(\w+))?$/, async (id, tab) => {
     <section class="card"><div class="row wrap gap"><h2 style="margin:0;flex:1">🛠 משימות</h2><span class="muted small">${doneTasks}/${(data.tasks || []).length} הושלמו</span></div>
       <div id="tasks" style="margin-top:12px"></div></section>
     <section class="card" id="teach"></section>
-    <section class="card row wrap gap">
+    ${(data.quiz || []).length ? `<section class="card row wrap gap">
       <div style="flex:1;min-width:200px"><h2 style="margin:0">📝 מבחן יחידה</h2>
-      <div class="muted small">${(data.quiz || []).length} שאלות · ציון מעבר ${PASS}% ${us.quiz ? `· הציון הכי טוב שלך: <b>${us.quiz.best}%</b>` : ''}</div></div>
+      <div class="muted small">${data.quiz.length} שאלות · ציון מעבר ${PASS}% ${us.quiz ? `· הציון הכי טוב שלך: <b>${us.quiz.best}%</b>` : ''}</div></div>
       <a class="btn primary" href="#/quiz/${id}">${us.quiz ? 'לנסות שוב' : 'להיבחן'} ←</a>
-    </section>
+    </section>` : `<section class="card row wrap gap" id="doneBox">
+      <div style="flex:1;min-width:200px"><h2 style="margin:0">${us.completed ? '✅ סיימת את השיעור' : '🏁 סיימת לעבור על השיעור?'}</h2>
+      <div class="muted small">${us.completed ? 'השיעור מסומן אצלך כגמור.' : 'סמן כשסיימת, וזה יירשם בהתקדמות שלך.'} המבחן נמצא בסוף הפרק.</div></div>
+      <button class="btn ${us.completed ? '' : 'primary'}" id="markDone">${us.completed ? 'לבטל סימון' : 'סיימתי את השיעור ✓'}</button>
+    </section>`}
     <div class="row gap" style="margin-top:16px">
       ${prev ? `<a class="btn ghost" href="#/unit/${prev.id}">→ ${esc(prev.title)}</a>` : ''}<span class="spacer"></span>
       ${next ? `<a class="btn ghost" href="#/unit/${next.id}">${esc(next.title)} ←</a>` : ''}
@@ -532,6 +589,7 @@ route(/^\/unit\/(\w+)(?:\/(\w+))?$/, async (id, tab) => {
   renderTasks(data, us);
   renderTeach(data, us);
   $$('.tab', app).forEach(b => b.onclick = () => { $$('.tab', app).forEach(x => x.classList.toggle('active', x === b)); renderMode(data, b.dataset.m); });
+  if ($('#markDone')) $('#markDone').onclick = () => { us.completed = us.completed ? undefined : Date.now(); save(); router(); };
   $('#askBot').onclick = () => openChat(`לא הבנתי עד הסוף את "${data.title}". תסביר לי את זה בדרך אחרת, בצורה הכי פשוטה.`);
   // time tracking per mode
   let t = Date.now();
@@ -749,13 +807,15 @@ function runQuiz({ title, subtitle, items, onDone, timed }) {
 }
 
 route(/^\/quiz\/(\w+)$/, async (id) => {
+  if (!ensureCourseOf(id)) return (location.hash = '#/map');
   const data = await loadUnit(id); if (!data) return (location.hash = '#/unit/' + id);
   currentUnit = findUnit(id);
   const items = shuffle(data.quiz || []);
   if (!items.length) { setView(`<section class="card center"><h2>אין עדיין שאלות במבחן של השיעור הזה</h2><a class="btn" href="#/unit/${id}">חזרה לשיעור</a></section>`); return; }
   runQuiz({
     title: 'מבחן: ' + data.title, subtitle: 'מבחן יחידה', items,
-    onDone(score) {
+    onDone(score, results, secs) {
+      logAttempt({ kind: 'unit', ref: id, title: data.title, score, total: results.length, secs });
       const us = unitState(id); const prevBest = us.quiz?.best ?? 0;
       us.quiz = { best: Math.max(prevBest, score), last: score, attempts: (us.quiz?.attempts || 0) + 1, at: Date.now() };
       // attribute to the mode used most in this unit
@@ -766,7 +826,7 @@ route(/^\/quiz\/(\w+)$/, async (id) => {
       save();
       const nx = nextUnit();
       return `<div class="row gap wrap" style="justify-content:center">
-        <a class="btn" href="#/unit/${id}">חזרה ליחידה</a><a class="btn" href="#/quiz/${id}">שוב</a>
+        <a class="btn" href="#/unit/${id}">חזרה ליחידה</a><button class="btn" onclick="router()">לנסות שוב</button>
         ${score >= PASS && nx ? `<a class="btn primary" href="#/unit/${nx.id}">ליחידה הבאה ←</a>` : ''}</div>
         ${mt ? `<p class="muted small" style="margin-top:12px">למדת בעיקר דרך ${MODES[mt[0]].icon} ${MODES[mt[0]].label}. התוצאה נכנסת לפרופיל הלמידה שלך.</p>` : ''}`;
     },
@@ -774,10 +834,24 @@ route(/^\/quiz\/(\w+)$/, async (id) => {
 });
 
 // ---------- EXAMS ----------
-route(/^\/exams$/, () => {
-  setView(`<h1>מבחנים</h1><p class="muted">מבחן פרק = שאלות קשות יותר מכל היחידות בפרק, עם שעון. אחרי המבחן תקבל רשימה של יחידות לחזור עליהן.</p>
-    <div class="grid grid-2">${CURR.parts.map(p => { const e = state.exams[p.id]; return `<a class="card" href="#/exam/${p.id}"><div class="row gap"><span class="part-icon">${p.icon}</span><h3 style="margin:0;flex:1">פרק ${p.id}: ${esc(p.title)}</h3>${e ? `<span class="pill ${e.best >= PASS ? 'good' : 'warn'}">${e.best}%</span>` : ''}</div></a>`; }).join('')}
-    <a class="card hero" href="#/exam/ALL"><h3>🏁 מבחן מסכם — כל המסלול</h3><div class="muted">30 שאלות מכל הפרקים</div></a></div>`);
+const fmtWhen = t => new Date(t).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+const fmtSecs = s => s == null ? '' : s >= 60 ? `${Math.round(s / 60)} דק׳` : `${s} שנ׳`;
+const KIND_LABEL = { unit: 'מבחן יחידה', part: 'מבחן פרק', final: 'מבחן מסכם' };
+function attemptsTable(rows, withCourse) {
+  if (!rows.length) return '<p class="muted">עוד אין ניסיונות.</p>';
+  const cName = id => COURSES.find(c => c.id === id)?.data.title || '';
+  return `<div class="table-wrap"><table class="data"><thead><tr><th>מתי</th>${withCourse ? '<th>קורס</th>' : ''}<th>מבחן</th><th>ציון</th><th>זמן</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td class="small">${fmtWhen(r.taken_at)}</td>${withCourse ? `<td class="small">${esc(cName(r.course_id))}</td>` : ''}<td>${KIND_LABEL[r.kind] || ''}: ${esc(r.title)}</td>
+      <td><span class="pill ${r.score >= PASS ? 'good' : 'warn'}">${r.score}%</span></td><td class="small muted">${fmtSecs(r.secs)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+route(/^\/exams$/, async () => {
+  const fe = state.exams[finalKey()];
+  setView(`<h1>מבחנים</h1><p class="muted">בסוף כל פרק יש מבחן פרק עם שעון, ובסוף הקורס מבחן מסכם. אפשר לגשת לכל מבחן כמה פעמים שרוצים, וכל הציונים נשמרים ומגיעים למפקד. אחרי המבחן תקבל רשימה של שיעורים לחזור עליהם.</p>
+    <div class="grid grid-2">${CURR.parts.map(p => { const e = state.exams[p.id]; return `<a class="card" href="#/exam/${p.id}"><div class="row gap"><span class="part-icon">${p.icon}</span><h3 style="margin:0;flex:1">פרק ${p.id}: ${esc(p.title)}</h3>${e ? `<span class="pill ${e.best >= PASS ? 'good' : 'warn'}">${e.best}%</span>` : ''}</div>${e ? `<div class="muted small">${e.attempts} ניסיונות · אחרון ${e.last}%</div>` : ''}</a>`; }).join('')}
+    <a class="card hero" href="#/exam/ALL"><div class="row gap"><h3 style="margin:0;flex:1">🏁 מבחן מסכם: כל הקורס</h3>${fe ? `<span class="pill ${fe.best >= PASS ? 'good' : 'warn'}">${fe.best}%</span>` : ''}</div><div class="muted">30 שאלות מכל הפרקים</div></a></div>
+    <section class="card" style="margin-top:16px"><h2>📜 כל הציונים שלי בקורס</h2><div id="myAtt" class="muted">טוען...</div></section>`);
+  const { data, error } = await sb.from('exam_attempts').select('*').eq('user_id', ME.id).eq('course_id', COURSE_ID).order('taken_at', { ascending: false }).limit(200);
+  const box = $('#myAtt'); if (box) { box.classList.remove('muted'); box.innerHTML = error ? 'לא הצלחתי לטעון.' : attemptsTable(data || []); }
 });
 route(/^\/exam\/(\w+)$/, async (pid) => {
   const parts = pid === 'ALL' ? CURR.parts : CURR.parts.filter(p => p.id === pid);
@@ -793,16 +867,20 @@ route(/^\/exam\/(\w+)$/, async (pid) => {
   if (!pool.length) { setView('<section class="card center"><h2>אין עדיין שאלות לפרק הזה</h2><a class="btn" href="#/exams">חזרה</a></section>'); return; }
   const n = pid === 'ALL' ? 30 : 15;
   const items = shuffle(pool).sort((a, b) => b._w - a._w + (Math.random() - .5)).slice(0, n);
-  const title = pid === 'ALL' ? 'מבחן מסכם' : `מבחן פרק ${pid}: ${parts[0].title}`;
+  const title = pid === 'ALL' ? `מבחן מסכם: ${CURR.title}` : `מבחן פרק ${pid}: ${parts[0].title}`;
   runQuiz({
     title, subtitle: 'מבחן', items: shuffle(items), timed: true,
-    onDone(score, results) {
-      const e = state.exams[pid] || { best: 0, attempts: 0 };
-      state.exams[pid] = { best: Math.max(e.best, score), last: score, attempts: e.attempts + 1, at: Date.now() }; save();
+    onDone(score, results, secs) {
+      const key = pid === 'ALL' ? finalKey() : pid;
+      logAttempt(pid === 'ALL' ? { kind: 'final', ref: String(COURSE_ID), title: CURR.title, score, total: results.length, secs }
+        : { kind: 'part', ref: pid, title: parts[0].title, score, total: results.length, secs });
+      const e = state.exams[key] || { best: 0, attempts: 0 };
+      state.exams[key] = { best: Math.max(e.best, score), last: score, attempts: e.attempts + 1, at: Date.now() }; save();
       const byUnit = {};
       results.forEach(r => { const k = r.q._unitId; (byUnit[k] ||= { t: r.q._unit, s: 0, n: 0 }); byUnit[k].s += r.score; byUnit[k].n++; });
       const weak = Object.entries(byUnit).map(([id, v]) => ({ id, t: v.t, p: Math.round(v.s / v.n) })).filter(x => x.p < PASS).sort((a, b) => a.p - b.p);
-      return weak.length ? `<h3>יחידות לחיזוק</h3><div class="grid">${weak.map(w => `<a href="#/unit/${w.id}" class="row gap"><span style="flex:1">${esc(w.t)}</span><span class="pill bad">${w.p}%</span></a>`).join('')}</div>` : '<p>אין אף יחידה חלשה. מעולה! 🔥</p>';
+      const again = `<div class="row gap wrap" style="justify-content:center;margin:10px 0"><button class="btn primary" onclick="router()">לנסות שוב</button><a class="btn" href="#/exams">לכל המבחנים</a></div>`;
+      return again + (weak.length ? `<h3>יחידות לחיזוק</h3><div class="grid">${weak.map(w => `<a href="#/unit/${w.id}" class="row gap"><span style="flex:1">${esc(w.t)}</span><span class="pill bad">${w.p}%</span></a>`).join('')}</div>` : '<p>אין אף יחידה חלשה. מעולה! 🔥</p>');
     },
   });
 });
@@ -856,7 +934,7 @@ route(/^\/profile(?:\?(\w+))?$/, (flag) => {
         <a class="btn sm" href="#/onboarding">לעשות את האבחון מחדש</a></section>
       <section class="card"><h2>התקדמות</h2><p><b>${o.done}</b> מתוך ${o.total} יחידות הושלמו · 🔥 ${state.streak.count} ימים ברצף</p>
         <div class="progress"><i style="width:${o.pct}%"></i></div>
-        <p class="small">${Object.entries(state.exams).map(([k, e]) => `מבחן ${k === 'ALL' ? 'מסכם' : 'פרק ' + k}: ${e.best}%`).join(' · ') || 'עוד לא עשית מבחני פרק'}</p></section>
+        <p class="small">${Object.entries(state.exams).map(([k, e]) => `מבחן ${k.startsWith('ALL') ? 'מסכם' : 'פרק ' + k}: ${e.best}%`).join(' · ') || 'עוד לא עשית מבחני פרק'}</p></section>
       <section class="card"><h2>החשבון שלי</h2>
         <p class="small"><b>שם:</b> ${esc(ME.full_name || '')}<br><b>מייל:</b> <span dir="ltr">${esc(ME.email || '')}</span><br><b>תפקיד:</b> ${ROLE_LABEL[ME.role]}<br><b>קבוצה:</b> <span id="myGroup">${ME.group_id ? '...' : 'עוד לא שויכת'}</span></p>
         <p class="muted small">ההתקדמות נשמרת בשרת, אז אפשר להמשיך מכל מחשב או טלפון.</p></section>
@@ -962,7 +1040,7 @@ $('#chatForm').onsubmit = e => { e.preventDefault(); const v = $('#chatInput').v
 $('#chatInput').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#chatForm').requestSubmit(); } };
 
 // ---------- ACCOUNT: Supabase auth, profile, server progress ----------
-const ROLE_LABEL = { admin: 'מנהל', instructor: 'מדריך', trainee: 'חניך' };
+const ROLE_LABEL = { admin: 'מנהל', instructor: 'מפקד', trainee: 'חניך' };
 function drawUserBar() {
   const nav = $('.nav'); if (!nav) return;
   $$('.nav [data-extra]').forEach(a => a.remove());
@@ -1035,6 +1113,7 @@ async function pushProgress() {
   if (!sb || !ME?.approved) return;
   const { error } = await sb.from('progress').upsert({ user_id: ME.id, state: serverState(), updated_at: new Date().toISOString() });
   if (error) console.warn('progress sync failed', error.message);
+  flushAttempts();
 }
 async function pullProgress() {
   let local = null;
@@ -1055,13 +1134,17 @@ async function enter(user) {
   ME = prof || null;
   drawUserBar();
   if (!ME || !ME.approved) return renderPending();
-  const [{ data: c, error: ce }, { data: gp }] = await Promise.all([
-    sb.from('curriculum').select('data').eq('id', 1).maybeSingle(),
+  const [{ data: cs, error: ce }, { data: gp }] = await Promise.all([
+    sb.from('curriculum').select('id,data').order('id'),
     ME.group_id ? sb.from('group_parts').select('part_id').eq('group_id', ME.group_id) : Promise.resolve({ data: [] }),
   ]);
-  if (ce || !c) { setView('<section class="card">לא הצלחתי לטעון את המסלול מהשרת. רענן את הדף.</section>'); return; }
+  if (ce || !cs?.length) { setView('<section class="card">לא הצלחתי לטעון את המסלול מהשרת. רענן את הדף.</section>'); return; }
   OPEN_PARTS = new Set((gp || []).map(x => x.part_id));
-  setCurriculum(c.data);
+  COURSES = cs.map(r => ({ id: r.id, data: r.data }));
+  let saved = null; try { saved = +localStorage.getItem('fs-course:' + ME.id) || null; } catch (e) {}
+  const mine = myCourses().filter(c => partsOpen(c.data).length);
+  COURSE_ID = mine.some(c => c.id === saved) ? saved : (mine[0]?.id ?? COURSES[0].id);
+  useCourse(COURSE_ID);
   await pullProgress();
   applyTheme();
   $('#chatFab').classList.remove('hidden');

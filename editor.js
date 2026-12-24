@@ -181,9 +181,15 @@ async function reindexUnit(u, partId) {
 
 // keep the curriculum (titles, order, project flag) and the in-memory copies in sync after a save
 async function saveCurriculum(data) {
-  const { error } = await sb.from('curriculum').upsert({ id: 1, data });
+  const { error } = await sb.from('curriculum').upsert({ id: COURSE_ID, data });
   if (error) throw error;
   setCurriculum(clone(data));
+}
+// part ids are unique across all courses (groups open parts by id, exams are kept per part id)
+function freePartId(extra = []) {
+  const used = new Set([...COURSES.flatMap(c => c.data.parts.map(p => p.id)), ...extra.map(p => p.id)]);
+  for (const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') if (!used.has(c)) return c;
+  let n = 1; while (used.has('P' + n)) n++; return 'P' + n;
 }
 const metaOf = id => { for (const p of CURR_ALL.parts) { const u = p.units.find(x => x.id === id); if (u) return { p, u }; } return null; };
 
@@ -197,15 +203,36 @@ route(/^\/edit$/, async () => {
   const app = setView(`<div class="ed-top"><div style="flex:1"><h1 style="margin:0">עריכת תוכן</h1>
       <p class="muted" style="margin:4px 0 0">שמות הפרקים והשיעורים, הסדר שלהם, והוספה או מחיקה. לעריכת מה שבתוך שיעור לוחצים על ✏️ ליד השיעור.</p></div>
       <div class="row gap-s"><span id="edState" class="muted small">הכל שמור</span><button class="btn primary" id="edSave" disabled>💾 שמירה</button></div></div>
-    <section class="card"><div id="edCourse"></div></section>
+    <section class="card"><div class="row gap-s wrap" style="margin-bottom:10px"><b style="flex:1">הקורסים</b>${COURSES.map(c => `<button class="btn sm ${c.id === COURSE_ID ? 'primary' : ''}" data-ecourse="${c.id}">${esc(c.data.icon || '📘')} ${esc(c.data.title)}</button>`).join('')}
+      <button class="btn sm" id="edNewCourse">+ קורס חדש</button></div><div id="edCourse"></div>
+      ${COURSE_ID !== 1 ? '<button class="btn sm ghost" id="edDelCourse" style="margin-top:8px">🗑️ מחיקת הקורס</button>' : ''}</section>
     <div id="edParts"></div>
     <button class="btn" id="edAddPart">+ פרק חדש</button>
     <section class="card" style="margin-top:20px"><h2>🕓 גרסאות קודמות ושיעורים שנמחקו</h2><div id="edHist" class="muted small">טוען...</div></section>`);
-  $('#edCourse').append(fields(draft, [{ k: 'title', label: 'שם המסלול' }]));
+  $('#edCourse').append(fields(draft, [{ k: 'icon', label: 'אימוג׳י של הקורס' }, { k: 'title', label: 'שם הקורס' }]));
+  $$('[data-ecourse]', app).forEach(b => b.onclick = () => { if (+b.dataset.ecourse === COURSE_ID) return; if (!editorGuard()) return; ED.dirty = false; useCourse(+b.dataset.ecourse); router(); });
+  $('#edNewCourse').onclick = async () => {
+    if (!editorGuard()) return; ED.dirty = false;
+    const title = (prompt('שם הקורס החדש:', 'קורס חדש') || '').trim(); if (!title) return;
+    const id = Math.max(0, ...COURSES.map(c => c.id)) + 1;
+    const data = { title, icon: '📘', parts: [{ id: freePartId(), title: 'פרק 1', icon: '📘', units: [] }] };
+    const { error } = await sb.from('curriculum').insert({ id, data });
+    if (error) return toast('שגיאה: ' + error.message);
+    COURSES.push({ id, data }); useCourse(id); toast('הקורס נוצר. הוא סגור לכל הקבוצות עד שתפתח אותו בדף הניהול.'); router();
+  };
+  if ($('#edDelCourse')) $('#edDelCourse').onclick = async () => {
+    if (CURR_ALL.parts.some(p => p.units.length)) return toast('אפשר למחוק רק קורס בלי שיעורים. קודם תמחק או תעביר את השיעורים.');
+    if (!confirm(`למחוק את הקורס "${CURR_ALL.title}"?`)) return;
+    const pids = CURR_ALL.parts.map(p => p.id);
+    const { error } = await sb.from('curriculum').delete().eq('id', COURSE_ID);
+    if (error) return toast('שגיאה: ' + error.message);
+    if (pids.length) await sb.from('group_parts').delete().in('part_id', pids);
+    COURSES = COURSES.filter(c => c.id !== COURSE_ID); ED.dirty = false; useCourse(1); toast('הקורס נמחק'); router();
+  };
 
   const newId = () => { let id; do { id = 'n' + Date.now().toString(36).slice(-5) + Math.floor(Math.random() * 36).toString(36); } while (metaInDraft(id)); return id; };
   const metaInDraft = id => draft.parts.some(p => p.units.some(u => u.id === id));
-  const newPartId = () => { for (const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') if (!draft.parts.some(p => p.id === c)) return c; let n = 1; while (draft.parts.some(p => p.id === 'P' + n)) n++; return 'P' + n; };
+  const newPartId = () => freePartId(draft.parts);
 
   const drawParts = () => {
     const box = $('#edParts'); box.innerHTML = '';
@@ -249,7 +276,7 @@ route(/^\/edit$/, async () => {
 
   $('#edSave').onclick = async () => {
     const errs = [];
-    if (!String(draft.title || '').trim()) errs.push('למסלול אין שם');
+    if (!String(draft.title || '').trim()) errs.push('לקורס אין שם');
     draft.parts.forEach(p => { if (!p.title.trim()) errs.push(`לפרק ${p.id} אין שם`); p.units.forEach(u => { if (!u.title.trim()) errs.push(`בפרק ${p.id} יש שיעור בלי שם`); }); });
     if (errs.length) return alert('אי אפשר לשמור עדיין:\n• ' + errs.join('\n• '));
     const before = new Map(orig.parts.flatMap(p => p.units.map(u => [u.id, { part: p.id, u }])));
@@ -301,13 +328,15 @@ route(/^\/edit$/, async () => {
 
   // previous versions of the structure + deleted lessons
   const [{ data: cv }, { data: del }] = await Promise.all([
-    sb.from('content_history').select('id,saved_at,data').eq('kind', 'curriculum').order('id', { ascending: false }).limit(10),
+    sb.from('content_history').select('id,saved_at,data').eq('kind', 'curriculum').eq('ref', COURSE_ID === 1 ? 'main' : String(COURSE_ID)).order('id', { ascending: false }).limit(10),
     sb.from('content_history').select('id,ref,part_id,saved_at,data').eq('kind', 'unit').eq('op', 'delete').order('id', { ascending: false }).limit(60),
   ]);
   const hist = $('#edHist'); if (!hist) return;
   hist.innerHTML = '';
   const seen = new Set();
-  const deleted = (del || []).filter(r => !seen.has(r.ref) && seen.add(r.ref) && !metaOf(r.ref));
+  const anyPart = pid => COURSES.some(c => c.data.parts.some(p => p.id === pid));
+  const deleted = (del || []).filter(r => !seen.has(r.ref) && seen.add(r.ref) && !courseOfUnit(r.ref)
+    && (CURR_ALL.parts.some(p => p.id === r.part_id) || (COURSE_ID === 1 && !anyPart(r.part_id))));
   hist.append(h('h3', {}, 'שיעורים שנמחקו'), deleted.length ? h('div', {}, deleted.map(r => h('div', { class: 'row gap wrap ed-hrow' },
     h('span', { style: 'flex:1' }, `${r.data.title || r.ref} · נמחק ${fmtTime(r.saved_at)}`),
     h('button', { class: 'btn sm', onclick: async () => {
@@ -327,12 +356,13 @@ route(/^\/edit$/, async () => {
       const ids = new Set(draft.parts.flatMap(p => p.units.map(u => u.id)));
       const c = clone(r.data);
       c.parts.forEach(p => { p.units = p.units.filter(u => ids.has(u.id)); });   // lessons deleted since then come back from "deleted lessons"
-      draft.title = c.title; draft.parts = c.parts; edDirty(); drawParts(); toast('נטען. בדוק ולחץ שמירה.');
+      draft.title = c.title; draft.icon = c.icon; draft.parts = c.parts; edDirty(); drawParts(); toast('נטען. בדוק ולחץ שמירה.');
     } }, 'טעינה לעורך')))) : h('p', {}, 'עוד אין. כל שמירה תשאיר כאן את הגרסה שלפניה.'));
 });
 
 // ---------- #/edit/<id> : everything inside one lesson ----------
 route(/^\/edit\/(\w+)$/, async (id) => {
+  if (!metaOf(id) && courseOfUnit(id)) useCourse(courseOfUnit(id).id);
   if (ME?.role !== 'admin') return (location.hash = '#/');
   const meta = metaOf(id); if (!meta) return (location.hash = '#/edit');
   ED.hash = location.hash; ED.dirty = false;

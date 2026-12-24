@@ -322,3 +322,9 @@ input[type=checkbox] { accent-color: var(--green); width: 17px; height: 17px; }
 .ed-icon { width: 58px !important; text-align: center; font-size: 1.2rem; padding: 6px !important; }
 .ed-hrow { padding: 6px 0; border-top: 1px solid var(--line); }
 @media (max-width: 640px) { .ed-top { position: static; } .ed-unit > input[type=text] { min-width: 100%; } }
+
+/* course switcher next to the brand (only when there is more than one course) */
+.course-sel { width: auto; max-width: 190px; text-overflow: ellipsis; padding: 6px 10px; font-size: .9rem; font-weight: 700; border-radius: 12px; }
+@media (max-width: 760px) { .course-sel { max-width: 60vw; } }
+.nav { scrollbar-width: none; }
+.nav::-webkit-scrollbar { display: none; }
